@@ -248,27 +248,38 @@ bot.on('callback_query:data', async (ctx) => {
 
     if (format.size && format.size > MAX_TELEGRAM_BYTES) {
       await ctx.answerCallbackQuery();
-      const directUrl = format.url || format.videoUrl || format.audioUrl;
+      const publicBase = process.env.PUBLIC_URL?.replace(/\/$/, '');
       const kb = new InlineKeyboard();
-      if (directUrl) {
-        kb.url('🔗 دانلود مستقیم ویدیو (مرورگر)', directUrl).row();
+
+      if (info.platform !== 'youtube' && format.url) {
+        // TikTok / Instagram CDN links work directly in browsers
+        kb.url('🔗 دانلود مستقیم در مرورگر', format.url).row();
+      } else if (publicBase) {
+        // When hosted on a server with PUBLIC_URL, serve via our streaming proxy
+        const dlToken = saveSession({
+          proxyUrl: format.videoUrl || format.audioUrl,
+          filename: `${sanitizeFilename(info.title)}.${format.type === 'audio' ? 'm4a' : 'mp4'}`,
+        });
+        kb.url('🔗 دانلود مستقیم از سرور ربات', `${publicBase}/dl/${dlToken}`).row();
       }
-      if (info.platform === 'youtube' && format.type === 'video' && format.audioUrl) {
-        kb.url('🎵 دانلود فایل صوتی جداگانه (M4A)', format.audioUrl).row();
+
+      // Add one-tap callback buttons for any qualities under 50 MB
+      const smallerEntries = (info.formats || [])
+        .map((f, i) => ({ f, i }))
+        .filter(({ f }) => !f.size || f.size <= MAX_TELEGRAM_BYTES);
+
+      for (const { f, i } of smallerEntries) {
+        const sizeText = f.size ? ` (${formatBytes(f.size)})` : '';
+        kb.text(`${f.label}${sizeText}`, `dl:${sessionId}:${i}`).row();
       }
 
-      const smallerFormats = (info.formats || [])
-        .filter((f) => f.size && f.size <= MAX_TELEGRAM_BYTES)
-        .map((f) => `${f.label} (${formatBytes(f.size)})`);
+      const hasButtons = smallerEntries.length > 0 || (info.platform !== 'youtube' && format.url) || Boolean(publicBase);
+      const msg =
+        info.platform === 'youtube' && !publicBase
+          ? `⚠️ حجم این کیفیت (${formatBytes(format.size)}) بیشتر از محدودیت ۵۰ مگابایتی تلگرام است.\n(لینک‌های مستقیم یوتیوب به IP سرور قفل هستند و در مرورگر باز نمی‌شوند.)\n\n👇 یکی از کیفیت‌های زیر ۵۰ مگابایت را انتخاب کنید تا مستقیم در تلگرام ارسال شود:`
+          : `⚠️ حجم این کیفیت (${formatBytes(format.size)}) بیشتر از محدودیت ۵۰ مگابایتی تلگرام است.\n\n👇 می‌توانید از دکمه دانلود مستقیم یا کیفیت‌های زیر ۵۰ مگابایت استفاده کنید:`;
 
-      const hint = smallerFormats.length
-        ? `\n\n💡 برای دریافت مستقیم داخل تلگرام، یکی از کیفیت‌های زیر ۵۰ مگابایت را از پیام قبلی انتخاب کنید:\n• ${smallerFormats.join('\n• ')}`
-        : '';
-
-      await ctx.reply(
-        `⚠️ حجم این کیفیت (${formatBytes(format.size)}) بیشتر از محدودیت ۵۰ مگابایتی ارسال ربات تلگرام است.${hint}`,
-        { reply_markup: directUrl ? kb : undefined }
-      );
+      await ctx.reply(msg, { reply_markup: hasButtons ? kb : undefined });
       return;
     }
 
@@ -426,9 +437,40 @@ async function main() {
   if (webhookUrl) {
     await bot.api.setWebhook(webhookUrl);
     const handleUpdate = webhookCallback(bot, 'http');
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         return handleUpdate(req, res);
+      }
+      if (req.method === 'GET' && req.url?.startsWith('/dl/')) {
+        const token = req.url.slice(4).split('?')[0];
+        const entry = getSession(token);
+        if (!entry?.proxyUrl) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Link expired or not found.');
+          return;
+        }
+        try {
+          const upstream = await fetch(entry.proxyUrl, {
+            headers: {
+              'User-Agent': 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+            },
+          });
+          if (!upstream.ok || !upstream.body) {
+            res.writeHead(502);
+            res.end('Upstream error.');
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${entry.filename || 'video.mp4'}"`,
+          });
+          const { Readable } = await import('node:stream');
+          Readable.fromWeb(upstream.body).pipe(res);
+        } catch {
+          res.writeHead(500);
+          res.end('Proxy error.');
+        }
+        return;
       }
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end('Danloder Bot is running.');
