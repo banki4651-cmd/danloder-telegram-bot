@@ -1,0 +1,17 @@
+{
+  "name": "danloder-telegram-bot",
+  "version": "1.0.0",
+  "description": "Telegram bot for downloading YouTube, Instagram, and TikTok videos by link or search query with quality selection.",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "test:extractors": "node src/test-extractors.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "grammy": "^1.35.0",
+    "youtubei.js": "^13.0.1",
+    "yt-search": "^2.12.1"
+  }
+}
