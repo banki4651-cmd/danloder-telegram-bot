@@ -247,18 +247,28 @@ bot.on('callback_query:data', async (ctx) => {
     }
 
     if (format.size && format.size > MAX_TELEGRAM_BYTES) {
-      if (format.url) {
-        await ctx.answerCallbackQuery();
-        await ctx.reply(
-          `⚠️ حجم این کیفیت (${formatBytes(format.size)}) بیشتر از محدودیت ۵۰ مگابایتی تلگرام است.\n\n🔗 [لینک دانلود مستقیم](${format.url})`,
-          { parse_mode: 'Markdown' }
-        );
-      } else {
-        await ctx.answerCallbackQuery({
-          text: `حجم این کیفیت (${formatBytes(format.size)}) بیشتر از ۵۰ مگابایت است. لطفاً کیفیت پایین‌تر را انتخاب کنید.`,
-          show_alert: true,
-        });
+      await ctx.answerCallbackQuery();
+      const directUrl = format.url || format.videoUrl || format.audioUrl;
+      const kb = new InlineKeyboard();
+      if (directUrl) {
+        kb.url('🔗 دانلود مستقیم ویدیو (مرورگر)', directUrl).row();
       }
+      if (info.platform === 'youtube' && format.type === 'video' && format.audioUrl) {
+        kb.url('🎵 دانلود فایل صوتی جداگانه (M4A)', format.audioUrl).row();
+      }
+
+      const smallerFormats = (info.formats || [])
+        .filter((f) => f.size && f.size <= MAX_TELEGRAM_BYTES)
+        .map((f) => `${f.label} (${formatBytes(f.size)})`);
+
+      const hint = smallerFormats.length
+        ? `\n\n💡 برای دریافت مستقیم داخل تلگرام، یکی از کیفیت‌های زیر ۵۰ مگابایت را از پیام قبلی انتخاب کنید:\n• ${smallerFormats.join('\n• ')}`
+        : '';
+
+      await ctx.reply(
+        `⚠️ حجم این کیفیت (${formatBytes(format.size)}) بیشتر از محدودیت ۵۰ مگابایتی ارسال ربات تلگرام است.${hint}`,
+        { reply_markup: directUrl ? kb : undefined }
+      );
       return;
     }
 
